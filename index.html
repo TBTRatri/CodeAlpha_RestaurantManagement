@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Restaurant Management System</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 960px; margin: 25px auto; padding: 0 16px; background: #f4f6f8; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    .card { background: white; padding: 16px; border-radius: 8px; margin-bottom: 16px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+    input, select, button { padding: 8px; margin: 5px 0; width: 100%; box-sizing: border-box; }
+    button { background: #0f766e; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; }
+    button:hover { background: #115e59; }
+    button.secondary { background: #475569; width: auto; padding: 5px 10px; font-size: 12px; }
+    .low-stock { color: #b91c1c; font-weight: bold; }
+    .msg { font-weight: bold; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <h1>Restaurant Management System</h1>
+
+  <div class="grid">
+    <div>
+      <div class="card">
+        <h2>Menu & Live Inventory</h2>
+        <div id="menuList"></div>
+      </div>
+
+      <div class="card">
+        <h2>Tables & Reservations</h2>
+        <div id="tablesList"></div>
+        <h3>Reserve a Table</h3>
+        <select id="resTable"></select>
+        <input type="text" id="resName" placeholder="Guest Name" />
+        <input type="text" id="resTime" placeholder="Time (e.g. 20:00)" />
+        <button onclick="reserveTable()">Reserve Table</button>
+        <p class="msg" id="resMsg"></p>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <h2>Place an Order</h2>
+        <input type="text" id="ordCustomer" placeholder="Customer Name" />
+        <input type="number" id="ordTable" placeholder="Table Number (optional)" />
+        <select id="ordItem"></select>
+        <input type="number" id="ordQty" value="1" min="1" placeholder="Quantity" />
+        <button onclick="placeOrder()">Submit Order</button>
+        <p class="msg" id="ordMsg"></p>
+      </div>
+
+      <div class="card">
+        <h2>Recent Orders</h2>
+        <div id="ordersList"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    async function loadMenu() {
+      const res = await fetch('/api/menu');
+      const items = await res.json();
+      const menuList = document.getElementById('menuList');
+      const ordItem = document.getElementById('ordItem');
+
+      menuList.innerHTML = '';
+      ordItem.innerHTML = '';
+
+      items.forEach(item => {
+        const stockText = item.stock_quantity <= 5
+          ? `<span class="low-stock">Low Stock: ${item.stock_quantity}</span>`
+          : `Stock: ${item.stock_quantity}`;
+
+        menuList.innerHTML += `
+          <div style="border-bottom: 1px solid #e5e7eb; padding: 8px 0;">
+            <strong>${item.name}</strong> (${item.category}) — BDT ${item.price}<br/>
+            ${stockText}
+          </div>
+        `;
+        ordItem.innerHTML += `<option value="${item.id}">${item.name} (BDT ${item.price} | Stock: ${item.stock_quantity})</option>`;
+      });
+    }
+
+    async function loadTables() {
+      const res = await fetch('/api/tables');
+      const tables = await res.json();
+      const tablesList = document.getElementById('tablesList');
+      const resTable = document.getElementById('resTable');
+
+      tablesList.innerHTML = '';
+      resTable.innerHTML = '';
+
+      tables.forEach(t => {
+        const statusHtml = t.is_reserved
+          ? `<span style="color:#b91c1c;">Reserved by ${t.reserved_by} at ${t.reservation_time}</span> <button class="secondary" onclick="releaseTable(${t.table_number})">Release</button>`
+          : `<span style="color:#15803d;">Available</span>`;
+
+        tablesList.innerHTML += `
+          <div style="border-bottom: 1px solid #e5e7eb; padding: 6px 0;">
+            <strong>Table ${t.table_number}</strong> (${t.seats} seats) — ${statusHtml}
+          </div>
+        `;
+        if (!t.is_reserved) {
+          resTable.innerHTML += `<option value="${t.table_number}">Table ${t.table_number} (${t.seats} seats)</option>`;
+        }
+      });
+    }
+
+    async function loadOrders() {
+      const res = await fetch('/api/orders');
+      const orders = await res.json();
+      const ordersList = document.getElementById('ordersList');
+
+      if (orders.length === 0) {
+        ordersList.innerHTML = '<p>No orders yet.</p>';
+        return;
+      }
+
+      ordersList.innerHTML = orders.map(o => `
+        <div style="border-bottom: 1px solid #e5e7eb; padding: 8px 0;">
+          <strong>Order #${o.id}</strong> — ${o.customer_name} ${o.table_number ? `(Table ${o.table_number})` : ''}<br/>
+          Total: <strong>BDT ${o.total_amount}</strong> | Status: ${o.status}
+        </div>
+      `).join('');
+    }
+
+    async function placeOrder() {
+      const customer_name = document.getElementById('ordCustomer').value.trim();
+      const table_number = document.getElementById('ordTable').value.trim();
+      const menu_item_id = document.getElementById('ordItem').value;
+      const quantity = document.getElementById('ordQty').value;
+      const msg = document.getElementById('ordMsg');
+
+      const res = await fetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customer_name,
+          table_number: table_number || null,
+          items: [{ menu_item_id, quantity }]
+        })
+      });
+      const data = await res.json();
+      msg.style.color = res.ok ? 'green' : 'red';
+      msg.textContent = res.ok ? `${data.message} Total: BDT ${data.total_amount}` : data.error;
+
+      if (res.ok) {
+        loadMenu();
+        loadOrders();
+      }
+    }
+
+    async function reserveTable() {
+      const table_number = document.getElementById('resTable').value;
+      const customer_name = document.getElementById('resName').value.trim();
+      const reservation_time = document.getElementById('resTime').value.trim();
+      const msg = document.getElementById('resMsg');
+
+      const res = await fetch('/api/reservations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ table_number, customer_name, reservation_time })
+      });
+      const data = await res.json();
+      msg.style.color = res.ok ? 'green' : 'red';
+      msg.textContent = res.ok ? data.message : data.error;
+
+      if (res.ok) loadTables();
+    }
+
+    async function releaseTable(tableNumber) {
+      await fetch(`/api/reservations/${tableNumber}/release`, { method: 'POST' });
+      loadTables();
+    }
+
+    loadMenu();
+    loadTables();
+    loadOrders();
+  </script>
+</body>
+</html>
